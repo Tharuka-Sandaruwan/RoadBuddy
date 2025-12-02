@@ -87,21 +87,33 @@ class DrowsinessDetector(val context: Context) {
 
         val frameTime = SystemClock.uptimeMillis()
         
-        // Convert ImageProxy to MPImage
-        // Note: For optimal performance with GPU delegate, we should ideally use MediaPipe's image creation from texture or similar,
-        // but Bitmap conversion is the standard fallback. 
-        // However, ImageProxy usually gives YUV. MediaPipe supports ByteBuffer or Bitmap.
-        // For simplicity in this snippet, we'll convert to Bitmap. 
-        // In a production app, we might want to use a more efficient conversion if available.
-        val bitmap = imageProxy.toBitmap()
+        // Get rotation from the ImageProxy
+        val rotation = imageProxy.imageInfo.rotationDegrees
+        var bitmap = imageProxy.toBitmap()
+
+        // Manual rotation fix:
+        // Sometimes toBitmap() does not apply the rotation correctly or we need to ensure
+        // the bitmap is upright for MediaPipe.
+        // If rotation is 90 or 270, the dimensions should be swapped.
+        // If they match the original proxy dimensions, it means rotation wasn't applied.
+        if (rotation != 0 && bitmap.width == imageProxy.width && bitmap.height == imageProxy.height) {
+            val matrix = android.graphics.Matrix()
+            matrix.postRotate(rotation.toFloat())
+            try {
+                val rotatedBitmap = android.graphics.Bitmap.createBitmap(
+                    bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
+                )
+                bitmap = rotatedBitmap
+            } catch (e: Exception) {
+                Log.e(TAG, "Error rotating bitmap", e)
+            }
+        }
+
         val mpImage = BitmapImageBuilder(bitmap).build()
 
         faceLandmarker?.detectAsync(mpImage, frameTime)
         
-        // Important: Close the imageProxy after processing is handed off? 
-        // Actually detectAsync copies data or processes it. 
-        // But we must ensure we don't close it before we convert it.
-        // Since we converted to Bitmap, we can close the proxy.
+        // Close the imageProxy after converting to Bitmap
         imageProxy.close()
     }
 
