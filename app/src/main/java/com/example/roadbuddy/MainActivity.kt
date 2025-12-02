@@ -30,9 +30,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -170,66 +172,151 @@ fun MainScreen(viewModel: MainViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val isSleeping = uiState.driverState == DriverState.SLEEPING
     val detectionResult by viewModel.getDrowsinessDetector().detectionResult.collectAsState(initial = null)
+    val calibrationState by viewModel.getDrowsinessDetector().calibrationState.collectAsState()
+    val calibrationProgress by viewModel.getDrowsinessDetector().calibrationProgress.collectAsState()
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 1: Camera Preview
+        // Layer 1: Camera Preview (Always visible)
         CameraPreview(
             drowsinessDetector = viewModel.getDrowsinessDetector(),
             modifier = Modifier.fillMaxSize()
         )
 
-        // Face Overlay (Landmarks)
+        // Face Overlay (Landmarks) (Always visible)
         FaceOverlay(
             detectionResult = detectionResult,
             modifier = Modifier.fillMaxSize()
         )
 
-        // Dark Overlay
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.3f))
-        )
-
-        // Layer 2: HUD
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Top Right: Status
+        if (calibrationState == CalibrationState.NOT_CALIBRATED || calibrationState == CalibrationState.CALIBRATING) {
+            CalibrationScreen(
+                calibrationState = calibrationState,
+                progress = calibrationProgress,
+                isFaceDetected = detectionResult != null,
+                onStartCalibration = { viewModel.getDrowsinessDetector().startCalibration() }
+            )
+        } else {
+            // Dark Overlay
             Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.TopEnd
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.3f))
+            )
+
+            // Layer 2: HUD
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                StatusBadge(driverState = uiState.driverState)
+                // Top Right: Status
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.TopEnd
+                ) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        StatusBadge(driverState = uiState.driverState)
+                        androidx.compose.material3.Button(
+                            onClick = { viewModel.getDrowsinessDetector().startCalibration() },
+                            modifier = Modifier.padding(top = 8.dp)
+                        ) {
+                            Text("Recalibrate")
+                        }
+                    }
+                }
+
+                // Bottom Center: Chat
+                ChatOverlay(
+                    chatHistory = uiState.chatHistory,
+                    partialSpeech = uiState.partialSpeech,
+                    isListening = uiState.isListening
+                )
             }
 
-            // Bottom Center: Chat
-            ChatOverlay(
-                chatHistory = uiState.chatHistory,
-                partialSpeech = uiState.partialSpeech,
-                isListening = uiState.isListening
-            )
-        }
+            // Mic Button
+            FloatingActionButton(
+                onClick = { viewModel.startListening() },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            ) {
+                Icon(Icons.Filled.Mic, contentDescription = "Speak")
+            }
 
-        // Mic Button
-        FloatingActionButton(
-            onClick = { viewModel.startListening() },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp)
-        ) {
-            Icon(Icons.Filled.Mic, contentDescription = "Speak")
-        }
-
-        // Visual Alert
-        if (isSleeping) {
-            FlashingRedAlert()
+            // Visual Alert
+            if (isSleeping || uiState.driverState == DriverState.DISTRACTED) {
+                FlashingRedAlert()
+            }
         }
     }
 }
+
+@Composable
+fun CalibrationScreen(
+    calibrationState: CalibrationState,
+    progress: Float,
+    isFaceDetected: Boolean,
+    onStartCalibration: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.6f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(32.dp)
+        ) {
+            Text(
+                text = "Calibration Required",
+                style = MaterialTheme.typography.headlineMedium,
+                color = Color.White
+            )
+            androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(16.dp))
+            Text(
+                text = "Please hold the phone in a driving position and look straight ahead at the 'road'. Keep a neutral expression.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.Gray,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(32.dp))
+            
+            if (!isFaceDetected) {
+                Text(
+                    text = "Searching for face...",
+                    color = Color.Red,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+            }
+
+            if (calibrationState == CalibrationState.CALIBRATING) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    progress = progress,
+                    color = Color.Green,
+                    modifier = Modifier.size(64.dp)
+                )
+                Text(
+                    text = "Calibrating... ${(progress * 100).toInt()}%",
+                    color = Color.Green,
+                    modifier = Modifier.padding(top = 16.dp)
+                )
+            } else {
+                androidx.compose.material3.Button(
+                    onClick = onStartCalibration,
+                    enabled = isFaceDetected,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Start Calibration")
+                }
+            }
+        }
+    }
+}
+
 
 @Composable
 fun CameraPreview(
@@ -288,6 +375,7 @@ fun StatusBadge(driverState: DriverState) {
         DriverState.AWAKE -> Color.Green to "Monitoring: Awake"
         DriverState.DROWSY -> Color.Yellow to "Warning: Drowsy"
         DriverState.SLEEPING -> Color.Red to "DANGER: SLEEPING"
+        DriverState.DISTRACTED -> Color.Magenta to "FOCUS ON ROAD"
     }
 
     Card(
@@ -414,12 +502,14 @@ fun FaceOverlay(
             textSize = 40f
         }
 
-        val leftBlink = "L Blink: %.2f".format(detectionResult.leftEyeBlinkScore)
-        val rightBlink = "R Blink: %.2f".format(detectionResult.rightEyeBlinkScore)
-        val jaw = "Jaw: %.2f".format(detectionResult.jawOpenScore)
+        val earText = "EAR: %.2f".format(detectionResult.ear)
+        val marText = "MAR: %.2f".format(detectionResult.mar)
+        val pitchText = "Pitch: %.1f".format(detectionResult.headPitch)
+        val yawText = "Yaw: %.1f".format(detectionResult.headYaw)
 
-        drawContext.canvas.nativeCanvas.drawText(leftBlink, 20f, 100f, textPaint)
-        drawContext.canvas.nativeCanvas.drawText(rightBlink, 20f, 150f, textPaint)
-        drawContext.canvas.nativeCanvas.drawText(jaw, 20f, 200f, textPaint)
+        drawContext.canvas.nativeCanvas.drawText(earText, 20f, 100f, textPaint)
+        drawContext.canvas.nativeCanvas.drawText(marText, 20f, 150f, textPaint)
+        drawContext.canvas.nativeCanvas.drawText(pitchText, 20f, 200f, textPaint)
+        drawContext.canvas.nativeCanvas.drawText(yawText, 20f, 250f, textPaint)
     }
 }
