@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
@@ -168,11 +169,18 @@ fun checkPermissions(context: android.content.Context): Boolean {
 fun MainScreen(viewModel: MainViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val isSleeping = uiState.driverState == DriverState.SLEEPING
+    val detectionResult by viewModel.getDrowsinessDetector().detectionResult.collectAsState(initial = null)
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Layer 1: Camera Preview
         CameraPreview(
             drowsinessDetector = viewModel.getDrowsinessDetector(),
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Face Overlay (Landmarks)
+        FaceOverlay(
+            detectionResult = detectionResult,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -353,4 +361,51 @@ fun FlashingRedAlert() {
             .border(20.dp, Color.Red.copy(alpha = alpha))
             .background(Color.Red.copy(alpha = alpha * 0.3f))
     )
+}
+
+@Composable
+fun FaceOverlay(
+    detectionResult: FaceDetectionResult?,
+    modifier: Modifier = Modifier
+) {
+    if (detectionResult == null) return
+
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        
+        // Draw Landmarks
+        val paint = androidx.compose.ui.graphics.Paint().asFrameworkPaint().apply {
+            color = android.graphics.Color.GREEN
+            strokeWidth = 4f
+            style = android.graphics.Paint.Style.STROKE
+        }
+        
+        val pointPaint = androidx.compose.ui.graphics.Paint().asFrameworkPaint().apply {
+            color = android.graphics.Color.YELLOW
+            strokeWidth = 8f
+            style = android.graphics.Paint.Style.FILL
+        }
+
+        detectionResult.landmarks.forEach { landmark ->
+            // Mirror x for front camera
+            val x = (1 - landmark.x()) * w
+            val y = landmark.y() * h
+            drawContext.canvas.nativeCanvas.drawPoint(x, y, pointPaint)
+        }
+
+        // Draw Scores
+        val textPaint = androidx.compose.ui.graphics.Paint().asFrameworkPaint().apply {
+            color = android.graphics.Color.WHITE
+            textSize = 40f
+        }
+
+        val leftBlink = "L Blink: %.2f".format(detectionResult.leftEyeBlinkScore)
+        val rightBlink = "R Blink: %.2f".format(detectionResult.rightEyeBlinkScore)
+        val jaw = "Jaw: %.2f".format(detectionResult.jawOpenScore)
+
+        drawContext.canvas.nativeCanvas.drawText(leftBlink, 20f, 100f, textPaint)
+        drawContext.canvas.nativeCanvas.drawText(rightBlink, 20f, 150f, textPaint)
+        drawContext.canvas.nativeCanvas.drawText(jaw, 20f, 200f, textPaint)
+    }
 }

@@ -16,6 +16,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Optional
 
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
+
+data class FaceDetectionResult(
+    val landmarks: List<NormalizedLandmark>,
+    val leftEyeBlinkScore: Float,
+    val rightEyeBlinkScore: Float,
+    val jawOpenScore: Float
+)
+
 enum class DriverState {
     AWAKE, DROWSY, SLEEPING
 }
@@ -25,6 +34,9 @@ class DrowsinessDetector(val context: Context) {
     private var faceLandmarker: FaceLandmarker? = null
     private val _driverState = MutableStateFlow(DriverState.AWAKE)
     val driverState: StateFlow<DriverState> = _driverState.asStateFlow()
+
+    private val _detectionResult = MutableStateFlow<FaceDetectionResult?>(null)
+    val detectionResult: StateFlow<FaceDetectionResult?> = _detectionResult.asStateFlow()
 
     // Tracking variables
     private var eyesClosedStartTime: Long = 0
@@ -38,11 +50,6 @@ class DrowsinessDetector(val context: Context) {
         private const val MICROSLEEP_THRESHOLD_MS = 1500L // 1.5 seconds
         private const val YAWN_THRESHOLD = 0.5f
         private const val YAWN_DURATION_MS = 3000L // 3 seconds
-        
-        // Blendshape indices
-        private const val INDEX_EYE_BLINK_LEFT = 9
-        private const val INDEX_EYE_BLINK_RIGHT = 10
-        private const val INDEX_JAW_OPEN = 52
     }
 
     init {
@@ -101,10 +108,29 @@ class DrowsinessDetector(val context: Context) {
         if (faceBlendshapes.isPresent && faceBlendshapes.get().isNotEmpty()) {
             val blendshapes = faceBlendshapes.get()[0] // First face
             
+            // Helper to get score by name
+            fun getScore(name: String): Float {
+                return blendshapes.find { it.categoryName() == name }?.score() ?: 0f
+            }
+
             // Check Blink
-            val leftEyeBlink = blendshapes[INDEX_EYE_BLINK_LEFT].score()
-            val rightEyeBlink = blendshapes[INDEX_EYE_BLINK_RIGHT].score()
+            val leftEyeBlink = getScore("eyeBlinkLeft")
+            val rightEyeBlink = getScore("eyeBlinkRight")
             
+            // Check Yawn
+            val jawOpen = getScore("jawOpen")
+
+            // Emit detection result for UI
+            val landmarks = result.faceLandmarks()
+            if (landmarks.isNotEmpty()) {
+                _detectionResult.value = FaceDetectionResult(
+                    landmarks = landmarks[0],
+                    leftEyeBlinkScore = leftEyeBlink,
+                    rightEyeBlinkScore = rightEyeBlink,
+                    jawOpenScore = jawOpen
+                )
+            }
+
             val eyesClosed = leftEyeBlink > BLINK_THRESHOLD && rightEyeBlink > BLINK_THRESHOLD
             
             if (eyesClosed) {
@@ -115,12 +141,6 @@ class DrowsinessDetector(val context: Context) {
                     val duration = System.currentTimeMillis() - eyesClosedStartTime
                     if (duration > MICROSLEEP_THRESHOLD_MS) {
                         _driverState.value = DriverState.SLEEPING
-                    } else {
-                        // Just blinking or starting to sleep
-                        if (_driverState.value != DriverState.SLEEPING) {
-                             // Could be DROWSY if blinking frequently, but for now let's stick to the spec:
-                             // Microsleep > 1.5s -> SLEEPING
-                        }
                     }
                 }
             } else {
@@ -132,7 +152,7 @@ class DrowsinessDetector(val context: Context) {
             }
 
             // Check Yawn
-            val jawOpen = blendshapes[INDEX_JAW_OPEN].score()
+            // val jawOpen = getScore("jawOpen") // Already calculated above
             if (jawOpen > YAWN_THRESHOLD) {
                 if (!isYawning) {
                     isYawning = true
@@ -149,15 +169,12 @@ class DrowsinessDetector(val context: Context) {
             } else {
                 isYawning = false
                 // If we were drowsy from yawning, we might still be drowsy, but let's reset to AWAKE if eyes are open
-                // The spec says "Expose a StateFlow... emitting AWAKE, DROWSY, SLEEPING".
-                // It doesn't specify latching logic, so I'll reset to AWAKE if conditions clear.
                 if (_driverState.value == DriverState.DROWSY && !isEyesClosed) {
                     _driverState.value = DriverState.AWAKE
                 }
             }
         } else {
             // No face detected
-            // Keep previous state or reset? Let's keep previous state to avoid flickering
         }
     }
     
