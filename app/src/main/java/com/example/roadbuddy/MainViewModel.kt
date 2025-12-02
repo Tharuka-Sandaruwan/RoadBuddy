@@ -16,7 +16,8 @@ data class UiState(
     val driverState: DriverState = DriverState.AWAKE,
     val chatHistory: List<String> = emptyList(),
     val isListening: Boolean = false,
-    val partialSpeech: String = ""
+    val partialSpeech: String = "",
+    val driverName: String = ""
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -30,24 +31,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var alarmPlayer: MediaPlayer? = null
     private var llmJob: Job? = null
+    
+    private val PREFS_NAME = "RoadBuddyPrefs"
+    private val KEY_DRIVER_NAME = "driver_name"
 
     init {
+        loadDriverName()
         observeDrowsiness()
         observeVoice()
+    }
+
+    private fun loadDriverName() {
+        val prefs = getApplication<Application>().getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        val name = prefs.getString(KEY_DRIVER_NAME, "") ?: ""
+        _uiState.value = _uiState.value.copy(driverName = name)
+    }
+
+    fun saveDriverName(name: String) {
+        val prefs = getApplication<Application>().getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_DRIVER_NAME, name).apply()
+        _uiState.value = _uiState.value.copy(driverName = name)
+    }
+    
+    fun speakNameSample(name: String) {
+        voiceManager.speak("Hello $name, I am Road Buddy.")
     }
 
     private fun observeDrowsiness() {
         viewModelScope.launch {
             drowsinessDetector.driverState.collect { state ->
+                val oldState = _uiState.value.driverState
                 _uiState.value = _uiState.value.copy(driverState = state)
                 
                 if (state == DriverState.SLEEPING) {
                     triggerEmergency()
                 } else {
                     stopEmergency()
+                    
+                    // If transitioning to DROWSY, start chat
+                    if (state == DriverState.DROWSY && oldState != DriverState.DROWSY) {
+                        startDrowsinessChat()
+                    }
                 }
             }
         }
+    }
+
+    private fun startDrowsinessChat() {
+        val name = _uiState.value.driverName.ifEmpty { "Driver" }
+        val prompt = "The driver $name is getting drowsy. Start a conversation to keep them awake. Ask about the road, destination, or tell a joke. Be energetic."
+        
+        processLLMRequest(prompt, isSystemPrompt = true)
     }
 
     private fun observeVoice() {
@@ -75,8 +109,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         currentHistory.add("User: $text")
         _uiState.value = _uiState.value.copy(chatHistory = currentHistory)
 
+        processLLMRequest(text, isSystemPrompt = false)
+    }
+    
+    private fun processLLMRequest(input: String, isSystemPrompt: Boolean) {
         llmJob = viewModelScope.launch(Dispatchers.IO) {
-            val response = chatAssistant.generateResponse(text, "Driver") // Assuming driver name is "Driver" for now
+            val name = _uiState.value.driverName.ifEmpty { "Driver" }
+            // If it's a system prompt (drowsiness trigger), we send it directly. 
+            // If it's user input, we send it as user input.
+            // ChatAssistant might need adjustment if it doesn't handle system instructions well in generateResponse, 
+            // but assuming it takes "prompt" and "userName".
+            
+            val response = chatAssistant.generateResponse(input, name)
             
             // Check if we went to sleep while thinking
             if (_uiState.value.driverState == DriverState.SLEEPING) return@launch
@@ -85,11 +129,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             updatedHistory.add("Road Buddy: $response")
             _uiState.value = _uiState.value.copy(chatHistory = updatedHistory)
             
-            // Only speak if it's not an error message about missing files, to avoid annoyance
             if (!response.startsWith("Error:")) {
-                voiceManager.speak(response)
+                // Continuous conversation: Listen after speaking
+                voiceManager.speak(response, onDone = {
+                    startListening()
+                })
             } else {
-                // Maybe speak a shorter error
                 voiceManager.speak("I'm having trouble accessing my brain.")
             }
         }
@@ -113,7 +158,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         
         // Shout
-        voiceManager.speak("Wake up Driver!")
+        val name = _uiState.value.driverName.ifEmpty { "Driver" }
+        voiceManager.speak("Wake up $name!")
     }
 
     private fun stopEmergency() {

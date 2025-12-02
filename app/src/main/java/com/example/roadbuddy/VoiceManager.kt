@@ -36,6 +36,7 @@ class VoiceManager(private val context: Context) : RecognitionListener, TextToSp
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
 
     var onFinalResult: ((String) -> Unit)? = null
+    private var onSpeechCompleted: (() -> Unit)? = null
 
     private var silenceJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Main)
@@ -141,9 +142,16 @@ class VoiceManager(private val context: Context) : RecognitionListener, TextToSp
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
                     abandonAudioFocus()
+                    scope.launch(Dispatchers.Main) {
+                        onSpeechCompleted?.invoke()
+                        onSpeechCompleted = null // Clear after use
+                    }
                 }
                 override fun onError(utteranceId: String?) {
                     abandonAudioFocus()
+                    scope.launch(Dispatchers.Main) {
+                        onSpeechCompleted = null
+                    }
                 }
             })
         } else {
@@ -151,11 +159,16 @@ class VoiceManager(private val context: Context) : RecognitionListener, TextToSp
         }
     }
 
-    fun speak(text: String) {
+    fun speak(text: String, onDone: (() -> Unit)? = null) {
+        onSpeechCompleted = onDone
         if (requestAudioFocus()) {
             val params = Bundle()
             params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "message")
             textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "message")
+        } else {
+            // If focus failed, maybe just run the callback immediately or ignore?
+            // Let's run it so the flow continues
+            onDone?.invoke()
         }
     }
 

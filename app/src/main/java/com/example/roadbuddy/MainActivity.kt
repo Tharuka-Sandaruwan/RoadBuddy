@@ -168,12 +168,92 @@ fun checkPermissions(context: android.content.Context): Boolean {
 }
 
 @Composable
+fun NameSetupDialog(
+    onSaveName: (String) -> Unit,
+    onTestName: (String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.9f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            modifier = Modifier.padding(32.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.DarkGray)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Welcome to Road Buddy",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.padding(8.dp))
+                Text(
+                    text = "What should I call you?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.LightGray
+                )
+                Spacer(modifier = Modifier.padding(16.dp))
+                
+                androidx.compose.material3.OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Driver Name") },
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = Color.White)
+                )
+                
+                Spacer(modifier = Modifier.padding(16.dp))
+                
+                androidx.compose.foundation.layout.Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    androidx.compose.material3.Button(
+                        onClick = { onTestName(name) },
+                        enabled = name.isNotEmpty()
+                    ) {
+                        Text("Hear It")
+                    }
+                    
+                    androidx.compose.material3.Button(
+                        onClick = { onSaveName(name) },
+                        enabled = name.isNotEmpty()
+                    ) {
+                        Text("Save & Continue")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun MainScreen(viewModel: MainViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val isSleeping = uiState.driverState == DriverState.SLEEPING
     val detectionResult by viewModel.getDrowsinessDetector().detectionResult.collectAsState(initial = null)
     val calibrationState by viewModel.getDrowsinessDetector().calibrationState.collectAsState()
     val calibrationProgress by viewModel.getDrowsinessDetector().calibrationProgress.collectAsState()
+    
+    var showNameDialog by remember { mutableStateOf(false) }
+
+    // Show name dialog if name is empty or explicitly requested
+    if (uiState.driverName.isEmpty() || showNameDialog) {
+        NameSetupDialog(
+            onSaveName = { name -> 
+                viewModel.saveDriverName(name)
+                showNameDialog = false
+            },
+            onTestName = { name -> viewModel.speakNameSample(name) }
+        )
+        return
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Layer 1: Camera Preview (Always visible)
@@ -222,6 +302,12 @@ fun MainScreen(viewModel: MainViewModel) {
                             modifier = Modifier.padding(top = 8.dp)
                         ) {
                             Text("Recalibrate")
+                        }
+                        androidx.compose.material3.Button(
+                            onClick = { showNameDialog = true },
+                            modifier = Modifier.padding(top = 8.dp)
+                        ) {
+                            Text("Change Name")
                         }
                     }
                 }
