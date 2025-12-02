@@ -22,7 +22,9 @@ data class FaceDetectionResult(
     val landmarks: List<NormalizedLandmark>,
     val leftEyeBlinkScore: Float,
     val rightEyeBlinkScore: Float,
-    val jawOpenScore: Float
+    val jawOpenScore: Float,
+    val imageWidth: Int,
+    val imageHeight: Int
 )
 
 enum class DriverState {
@@ -127,7 +129,9 @@ class DrowsinessDetector(val context: Context) {
                     landmarks = landmarks[0],
                     leftEyeBlinkScore = leftEyeBlink,
                     rightEyeBlinkScore = rightEyeBlink,
-                    jawOpenScore = jawOpen
+                    jawOpenScore = jawOpen,
+                    imageWidth = inputImage.width,
+                    imageHeight = inputImage.height
                 )
             }
 

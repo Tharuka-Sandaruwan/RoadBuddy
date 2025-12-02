@@ -254,6 +254,7 @@ fun CameraPreview(
 
                 val imageAnalysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setTargetRotation(previewView.display?.rotation ?: android.view.Surface.ROTATION_0)
                     .build()
                     .also {
                         it.setAnalyzer(cameraExecutor) { imageProxy ->
@@ -374,6 +375,19 @@ fun FaceOverlay(
         val w = size.width
         val h = size.height
         
+        // Calculate scale and offset for FILL_CENTER (CenterCrop)
+        val imgW = detectionResult.imageWidth.toFloat()
+        val imgH = detectionResult.imageHeight.toFloat()
+        
+        // Avoid division by zero
+        if (imgW == 0f || imgH == 0f) return@Canvas
+
+        val scale = kotlin.math.max(w / imgW, h / imgH)
+        val scaledW = imgW * scale
+        val scaledH = imgH * scale
+        val offsetX = (w - scaledW) / 2
+        val offsetY = (h - scaledH) / 2
+        
         // Draw Landmarks
         val paint = androidx.compose.ui.graphics.Paint().asFrameworkPaint().apply {
             color = android.graphics.Color.GREEN
@@ -389,8 +403,8 @@ fun FaceOverlay(
 
         detectionResult.landmarks.forEach { landmark ->
             // Mirror x for front camera
-            val x = (1 - landmark.x()) * w
-            val y = landmark.y() * h
+            val x = (1 - landmark.x()) * scaledW + offsetX
+            val y = landmark.y() * scaledH + offsetY
             drawContext.canvas.nativeCanvas.drawPoint(x, y, pointPaint)
         }
 
