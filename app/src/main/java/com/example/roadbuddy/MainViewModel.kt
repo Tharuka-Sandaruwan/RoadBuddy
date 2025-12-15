@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +34,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var alarmPlayer: MediaPlayer? = null
     private var llmJob: Job? = null
+    private var historyExpirationJob: Job? = null
+    private var lastChatTimestamp: Long = 0L
+    
+    companion object {
+        private const val CHAT_HISTORY_EXPIRATION_MS = 5 * 60 * 1000L // 5 minutes
+    }
     
     private val PREFS_NAME = "RoadBuddyPrefs"
     private val KEY_DRIVER_NAME = "driver_name"
@@ -120,19 +127,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun processUserRequest(text: String) {
         if (_uiState.value.driverState == DriverState.SLEEPING) return
 
+        // Check if chat history has expired (5 minutes of inactivity)
+        val currentTime = System.currentTimeMillis()
+        if (lastChatTimestamp > 0 && (currentTime - lastChatTimestamp) > CHAT_HISTORY_EXPIRATION_MS) {
+            // Clear old history
+            _uiState.value = _uiState.value.copy(chatHistory = emptyList())
+        }
+        lastChatTimestamp = currentTime
+        
+        // Schedule history expiration check
+        scheduleHistoryExpiration()
+
         // Keep chat active while processing user input
         _uiState.value = _uiState.value.copy(isChatActive = true)
+        
+        // Check for goodbye intent using PromptUtils
+        val isGoodbye = PromptUtils.isGoodbyeIntent(text)
         
         val currentHistory = _uiState.value.chatHistory.toMutableList()
         currentHistory.add("User: $text")
         _uiState.value = _uiState.value.copy(chatHistory = currentHistory)
 
-        processLLMRequest(text, isSystemPrompt = false)
+        if (isGoodbye) {
+            // Force end chat with a goodbye response
+            handleGoodbye()
+        } else {
+            processLLMRequest(text, isSystemPrompt = false)
+        }
+    }
+    
+    private fun scheduleHistoryExpiration() {
+        historyExpirationJob?.cancel()
+        historyExpirationJob = viewModelScope.launch {
+            delay(CHAT_HISTORY_EXPIRATION_MS)
+            // Clear history after 5 minutes of inactivity
+            if (!_uiState.value.isChatActive) {
+                _uiState.value = _uiState.value.copy(chatHistory = emptyList())
+                lastChatTimestamp = 0L
+            }
+        }
+    }
+    
+    private fun handleGoodbye() {
+        val goodbyeMessages = listOf(
+            "Safe travels! Catch you later.",
+            "Alright, drive safe! Talk soon.",
+            "Okay, enjoy the ride! Bye for now.",
+            "Got it! Have a great drive.",
+            "No problem! Stay safe out there."
+        )
+        val goodbyeMessage = goodbyeMessages.random()
+        
+        val updatedHistory = _uiState.value.chatHistory.toMutableList()
+        updatedHistory.add("Buddy: $goodbyeMessage")
+        _uiState.value = _uiState.value.copy(chatHistory = updatedHistory)
+        
+        voiceManager.speak(goodbyeMessage, onDone = {
+            // Chat ended, resume drowsiness detection
+            _uiState.value = _uiState.value.copy(isChatActive = false)
+        })
     }
     
     private fun processLLMRequest(input: String, isSystemPrompt: Boolean) {
         // Mark chat as active to pause drowsiness detection
         _uiState.value = _uiState.value.copy(isChatActive = true)
+        lastChatTimestamp = System.currentTimeMillis()
         
         llmJob = viewModelScope.launch(Dispatchers.IO) {
             val name = _uiState.value.driverName.ifEmpty { "Driver" }
@@ -214,6 +273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        historyExpirationJob?.cancel()
         drowsinessDetector.close()
         chatAssistant.close()
         voiceManager.shutdown()
