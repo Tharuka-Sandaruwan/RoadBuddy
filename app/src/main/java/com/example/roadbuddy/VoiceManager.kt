@@ -168,18 +168,27 @@ class VoiceManager(private val context: Context) : RecognitionListener, TextToSp
             }
 
             textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
+                override fun onStart(utteranceId: String?) {
+                    Log.d(TAG, "TTS Started speaking")
+                }
                 override fun onDone(utteranceId: String?) {
+                    Log.d(TAG, "TTS Finished speaking, triggering callback")
                     abandonAudioFocus()
                     scope.launch(Dispatchers.Main) {
-                        onSpeechCompleted?.invoke()
-                        onSpeechCompleted = null // Clear after use
+                        // Small delay to ensure audio system is ready for mic input
+                        delay(300)
+                        val callback = onSpeechCompleted
+                        onSpeechCompleted = null // Clear before invoking to prevent issues
+                        callback?.invoke()
                     }
                 }
                 override fun onError(utteranceId: String?) {
+                    Log.e(TAG, "TTS Error occurred")
                     abandonAudioFocus()
                     scope.launch(Dispatchers.Main) {
+                        val callback = onSpeechCompleted
                         onSpeechCompleted = null
+                        callback?.invoke() // Still invoke callback on error to continue flow
                     }
                 }
             })

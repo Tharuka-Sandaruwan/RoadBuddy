@@ -17,7 +17,9 @@ data class UiState(
     val chatHistory: List<String> = emptyList(),
     val isListening: Boolean = false,
     val partialSpeech: String = "",
-    val driverName: String = ""
+    val driverName: String = "",
+    val isModelLoading: Boolean = true,
+    val isChatActive: Boolean = false // True when AI is speaking/processing - pauses drowsiness detection
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -37,8 +39,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         loadDriverName()
+        preloadLlmModel()
         observeDrowsiness()
         observeVoice()
+    }
+    
+    private fun preloadLlmModel() {
+        viewModelScope.launch(Dispatchers.IO) {
+            chatAssistant.preloadModel()
+            _uiState.value = _uiState.value.copy(isModelLoading = false)
+        }
     }
 
     private fun loadDriverName() {
@@ -60,6 +70,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun observeDrowsiness() {
         viewModelScope.launch {
             drowsinessDetector.driverState.collect { state ->
+                // Skip drowsiness detection if chat is active (AI is speaking/processing)
+                if (_uiState.value.isChatActive) {
+                    return@collect
+                }
+                
                 val oldState = _uiState.value.driverState
                 _uiState.value = _uiState.value.copy(driverState = state)
                 
@@ -105,6 +120,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun processUserRequest(text: String) {
         if (_uiState.value.driverState == DriverState.SLEEPING) return
 
+        // Keep chat active while processing user input
+        _uiState.value = _uiState.value.copy(isChatActive = true)
+        
         val currentHistory = _uiState.value.chatHistory.toMutableList()
         currentHistory.add("User: $text")
         _uiState.value = _uiState.value.copy(chatHistory = currentHistory)
@@ -113,6 +131,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     
     private fun processLLMRequest(input: String, isSystemPrompt: Boolean) {
+        // Mark chat as active to pause drowsiness detection
+        _uiState.value = _uiState.value.copy(isChatActive = true)
+        
         llmJob = viewModelScope.launch(Dispatchers.IO) {
             val name = _uiState.value.driverName.ifEmpty { "Driver" }
             val currentHistory = _uiState.value.chatHistory
@@ -129,7 +150,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val responseText = chatResponse.message
             
             // Check if we went to sleep while thinking
-            if (_uiState.value.driverState == DriverState.SLEEPING) return@launch
+            if (_uiState.value.driverState == DriverState.SLEEPING) {
+                _uiState.value = _uiState.value.copy(isChatActive = false)
+                return@launch
+            }
 
             val updatedHistory = _uiState.value.chatHistory.toMutableList()
             updatedHistory.add("Road Buddy: $responseText")
@@ -140,10 +164,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 voiceManager.speak(responseText, onDone = {
                     if (!chatResponse.shouldEndConversation) {
                         startListening()
+                    } else {
+                        // Chat ended, resume drowsiness detection
+                        _uiState.value = _uiState.value.copy(isChatActive = false)
                     }
                 })
             } else {
                 voiceManager.speak("I'm having trouble accessing my brain.")
+                _uiState.value = _uiState.value.copy(isChatActive = false)
             }
         }
     }

@@ -16,6 +16,10 @@ class ChatAssistant(val context: Context) {
     private val _isBusy = AtomicBoolean(false)
     val isBusy: Boolean
         get() = _isBusy.get()
+    
+    private val _isReady = AtomicBoolean(false)
+    val isReady: Boolean
+        get() = _isReady.get()
 
     companion object {
         private const val TAG = "ChatAssistant"
@@ -26,8 +30,7 @@ class ChatAssistant(val context: Context) {
     }
 
     init {
-        // Do not initialize in init block to avoid crashing the app on startup if model is bad
-        // initializeLlm() 
+        // Pre-load the model on startup for instant responses
     }
 
     private fun initializeLlm() {
@@ -48,11 +51,25 @@ class ChatAssistant(val context: Context) {
             Log.d(TAG, "Initializing LlmInference...")
             // Try-catch block specifically for the native crash that might happen
             llmInference = LlmInference.createFromOptions(context, options)
+            _isReady.set(true)
             Log.d(TAG, "LlmInference initialized successfully")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to initialize LLM Inference", e)
+            _isReady.set(false)
         } catch (e: Error) {
              Log.e(TAG, "Critical Native Error initializing LLM Inference", e)
+             _isReady.set(false)
+        }
+    }
+    
+    /**
+     * Call this at app startup to pre-load the model.
+     * This ensures instant responses when chat is needed.
+     */
+    suspend fun preloadModel() = withContext(Dispatchers.IO) {
+        if (llmInference == null) {
+            Log.d(TAG, "Pre-loading LLM model...")
+            initializeLlm()
         }
     }
 
