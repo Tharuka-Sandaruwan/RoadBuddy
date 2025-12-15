@@ -39,8 +39,8 @@ object PromptUtils {
         }
     }
 
-    fun getSystemPrompt(driverName: String, history: List<String>): String {
-        val maxHistory = 8 // Keep last 4 turns (User + AI) for better context
+    fun getSystemPrompt(driverName: String, history: List<String>, summary: String = ""): String {
+        val maxHistory = 6 // Reduced since we have summary
         val recentHistory = history.takeLast(maxHistory)
         
         // The last message in the list is the current input we need to respond to
@@ -61,7 +61,13 @@ object PromptUtils {
         val historyText = if (previousHistory.isNotEmpty()) {
             previousHistory.joinToString("\n") { it }
         } else {
-            "(No previous messages)"
+            "(No recent messages)"
+        }
+        
+        val summaryText = if (summary.isNotEmpty()) {
+            "SUMMARY OF PAST CONVERSATION:\n$summary\n"
+        } else {
+            ""
         }
 
         return """
@@ -77,6 +83,7 @@ object PromptUtils {
             4. Stay on the same topic they are discussing. Build on what they said.
             5. GOODBYE DETECTION: If they say bye, goodbye, stop, enough, later, gotta go, I'm done, or anything suggesting they want to end the chat, you MUST start your response with [END_CHAT] followed by a friendly goodbye like "Safe travels!" or "Catch you later!"
             
+            $summaryText
             PREVIOUS CONVERSATION:
             $historyText
             
@@ -85,6 +92,25 @@ object PromptUtils {
             DRIVER JUST SAID: $currentInput
             
             Your response:
+            <end_of_turn>
+            <start_of_turn>model
+        """.trimIndent()
+    }
+
+    fun getSummarizationPrompt(currentSummary: String, newMessages: List<String>): String {
+        val messagesText = newMessages.joinToString("\n") { it }
+        val summaryContext = if (currentSummary.isNotEmpty()) "PREVIOUS SUMMARY:\n$currentSummary\n" else ""
+        
+        return """
+            <start_of_turn>user
+            Summarize the following conversation updates into a concise paragraph (2-3 sentences).
+            Focus on key facts, names, and topics discussed.
+            
+            $summaryContext
+            NEW MESSAGES:
+            $messagesText
+            
+            UPDATED SUMMARY:
             <end_of_turn>
             <start_of_turn>model
         """.trimIndent()

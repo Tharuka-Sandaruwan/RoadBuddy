@@ -73,7 +73,35 @@ class ChatAssistant(val context: Context) {
         }
     }
 
-    suspend fun generateResponse(chatHistory: List<String>, driverName: String): ChatResponse = withContext(Dispatchers.IO) {
+    suspend fun summarize(history: List<String>, currentSummary: String): String = withContext(Dispatchers.IO) {
+        if (_isBusy.getAndSet(true)) {
+            Log.d(TAG, "Skipping summarization, LLM is busy.")
+            return@withContext currentSummary
+        }
+
+        try {
+            if (llmInference == null) {
+                initializeLlm()
+            }
+            
+            if (llmInference == null) {
+                return@withContext currentSummary
+            }
+
+            val prompt = PromptUtils.getSummarizationPrompt(currentSummary, history)
+            val response = llmInference?.generateResponse(prompt) ?: currentSummary
+            
+            Log.d(TAG, "Summarization complete: $response")
+            return@withContext response
+        } catch (e: Exception) {
+            Log.e(TAG, "Summarization failed", e)
+            return@withContext currentSummary
+        } finally {
+            _isBusy.set(false)
+        }
+    }
+
+    suspend fun generateResponse(chatHistory: List<String>, driverName: String, summary: String = ""): ChatResponse = withContext(Dispatchers.IO) {
         if (_isBusy.getAndSet(true)) {
             return@withContext ChatResponse("One moment.", false)
         }
@@ -88,7 +116,7 @@ class ChatAssistant(val context: Context) {
             }
 
             // Use PromptUtils to generate the system prompt with history
-            val systemPrompt = PromptUtils.getSystemPrompt(driverName, chatHistory)
+            val systemPrompt = PromptUtils.getSystemPrompt(driverName, chatHistory, summary)
 
             var rawResponse = llmInference?.generateResponse(systemPrompt) ?: "I'm here."
             

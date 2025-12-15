@@ -16,6 +16,8 @@ import kotlinx.coroutines.launch
 data class UiState(
     val driverState: DriverState = DriverState.AWAKE,
     val chatHistory: List<String> = emptyList(),
+    val chatSummary: String = "",
+    val lastSummarizedIndex: Int = 0,
     val isListening: Boolean = false,
     val partialSpeech: String = "",
     val driverName: String = "",
@@ -34,6 +36,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var alarmPlayer: MediaPlayer? = null
     private var llmJob: Job? = null
+    private var summarizationJob: Job? = null
     private var historyExpirationJob: Job? = null
     private var lastChatTimestamp: Long = 0L
     
@@ -130,8 +133,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Check if chat history has expired (5 minutes of inactivity)
         val currentTime = System.currentTimeMillis()
         if (lastChatTimestamp > 0 && (currentTime - lastChatTimestamp) > CHAT_HISTORY_EXPIRATION_MS) {
-            // Clear old history
-            _uiState.value = _uiState.value.copy(chatHistory = emptyList())
+            // Clear old history and summary
+            _uiState.value = _uiState.value.copy(
+                chatHistory = emptyList(),
+                chatSummary = "",
+                lastSummarizedIndex = 0
+            )
         }
         lastChatTimestamp = currentTime
         
@@ -162,7 +169,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             delay(CHAT_HISTORY_EXPIRATION_MS)
             // Clear history after 5 minutes of inactivity
             if (!_uiState.value.isChatActive) {
-                _uiState.value = _uiState.value.copy(chatHistory = emptyList())
+                _uiState.value = _uiState.value.copy(
+                    chatHistory = emptyList(),
+                    chatSummary = "",
+                    lastSummarizedIndex = 0
+                )
                 lastChatTimestamp = 0L
             }
         }
@@ -193,19 +204,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(isChatActive = true)
         lastChatTimestamp = System.currentTimeMillis()
         
+        // Cancel any ongoing summarization to free up the LLM
+        summarizationJob?.cancel()
+        
         llmJob = viewModelScope.launch(Dispatchers.IO) {
             val name = _uiState.value.driverName.ifEmpty { "Driver" }
-            val currentHistory = _uiState.value.chatHistory
+            val currentState = _uiState.value
+            val currentHistory = currentState.chatHistory
+            val currentSummary = currentState.chatSummary
+            val lastIndex = currentState.lastSummarizedIndex
+            
+            // Only pass history that hasn't been summarized yet (plus the new input)
+            // Ensure we don't crash if indices are weird
+            val safeIndex = lastIndex.coerceIn(0, currentHistory.size)
+            val unsummarizedHistory = currentHistory.subList(safeIndex, currentHistory.size)
             
             // If it's a system prompt (drowsiness trigger), it's not in the history yet.
             // We add it temporarily for the LLM context so it knows what to do.
             val effectiveHistory = if (isSystemPrompt) {
-                currentHistory + "User: [SYSTEM_TRIGGER] $input"
+                unsummarizedHistory + "User: [SYSTEM_TRIGGER] $input"
             } else {
-                currentHistory
+                unsummarizedHistory
             }
             
-            val chatResponse = chatAssistant.generateResponse(effectiveHistory, name)
+            val chatResponse = chatAssistant.generateResponse(effectiveHistory, name, currentSummary)
             val responseText = chatResponse.message
             
             // Check if we went to sleep while thinking
@@ -267,6 +289,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startListening() {
         voiceManager.startListening()
+        triggerBackgroundSummarization()
+    }
+
+    private fun triggerBackgroundSummarization() {
+        val currentState = _uiState.value
+        val historySize = currentState.chatHistory.size
+        val lastIndex = currentState.lastSummarizedIndex
+        
+        // Summarize if we have at least 4 new messages since last summary
+        if (historySize - lastIndex >= 4) {
+            summarizationJob = viewModelScope.launch(Dispatchers.IO) {
+                val newMessages = currentState.chatHistory.subList(lastIndex, historySize)
+                val currentSummary = currentState.chatSummary
+                
+                val newSummary = chatAssistant.summarize(newMessages, currentSummary)
+                
+                // Update state only if history hasn't been cleared in the meantime
+                if (_uiState.value.chatHistory.size >= historySize) {
+                    _uiState.value = _uiState.value.copy(
+                        chatSummary = newSummary,
+                        lastSummarizedIndex = historySize
+                    )
+                }
+            }
+        }
     }
     
     fun getDrowsinessDetector(): DrowsinessDetector = drowsinessDetector
