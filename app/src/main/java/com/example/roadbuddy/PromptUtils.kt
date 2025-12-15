@@ -115,4 +115,26 @@ object PromptUtils {
             <start_of_turn>model
         """.trimIndent()
     }
+
+    fun getEngagementPrompt(summary: String, driverName: String): String {
+        val summaryContext = if (summary.isNotEmpty()) "CONTEXT FROM PREVIOUS CHAT:\n$summary\n" else ""
+        
+        return """
+            <start_of_turn>user
+            You are Road Buddy, a co-passenger. The previous conversation has ended, and you want to start a fresh topic to keep the driver, $driverName, awake and entertained.
+            
+            $summaryContext
+            
+            TASK: Randomly select ONE of the following actions and generate a short, engaging message (1-2 sentences):
+            1. Ask a fun riddle (and wait for the answer).
+            2. Ask a personal question related to the previous context/summary.
+            3. Tell a short, funny joke.
+            
+            Do not say "Here is a riddle" or "I will tell a joke". Just say the riddle, question, or joke directly and naturally.
+            
+            Your response:
+            <end_of_turn>
+            <start_of_turn>model
+        """.trimIndent()
+    }
 }

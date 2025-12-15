@@ -141,6 +141,33 @@ class ChatAssistant(val context: Context) {
         }
     }
     
+    suspend fun generateEngagement(summary: String, driverName: String): String = withContext(Dispatchers.IO) {
+        if (_isBusy.getAndSet(true)) {
+            return@withContext ""
+        }
+
+        try {
+            if (llmInference == null) {
+                initializeLlm()
+            }
+            
+            if (llmInference == null) {
+                return@withContext "Hey $driverName, tell me about your day."
+            }
+
+            val prompt = PromptUtils.getEngagementPrompt(summary, driverName)
+            val response = llmInference?.generateResponse(prompt) ?: "What's on your mind?"
+            
+            Log.d(TAG, "Engagement generated: $response")
+            return@withContext response
+        } catch (e: Exception) {
+            Log.e(TAG, "Engagement generation failed", e)
+            return@withContext "Stay alert, $driverName!"
+        } finally {
+            _isBusy.set(false)
+        }
+    }
+
     fun close() {
         Log.d(TAG, "Closing ChatAssistant and releasing LLM resources...")
         try {

@@ -42,6 +42,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     
     companion object {
         private const val CHAT_HISTORY_EXPIRATION_MS = 5 * 60 * 1000L // 5 minutes
+        private const val MAX_HISTORY_ITEMS = 10 // Limit context window
     }
     
     private val PREFS_NAME = "RoadBuddyPrefs"
@@ -244,7 +245,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Continuous conversation: Listen after speaking
                 voiceManager.speak(responseText, onDone = {
                     if (!chatResponse.shouldEndConversation) {
-                        startListening()
+                        // Check if we reached the context limit
+                        if (_uiState.value.chatHistory.size >= MAX_HISTORY_ITEMS) {
+                            resetAndEngage()
+                        } else {
+                            startListening()
+                        }
                     } else {
                         // Chat ended, resume drowsiness detection
                         _uiState.value = _uiState.value.copy(isChatActive = false)
@@ -254,6 +260,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 voiceManager.speak("I'm having trouble accessing my brain.")
                 _uiState.value = _uiState.value.copy(isChatActive = false)
             }
+        }
+    }
+
+    private fun resetAndEngage() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentState = _uiState.value
+            val fullHistory = currentState.chatHistory
+            val currentSummary = currentState.chatSummary
+            val name = currentState.driverName.ifEmpty { "Driver" }
+            
+            // 1. Summarize everything
+            val finalSummary = chatAssistant.summarize(fullHistory, currentSummary)
+            
+            // 2. Clear history and update summary
+            _uiState.value = _uiState.value.copy(
+                chatHistory = emptyList(),
+                chatSummary = finalSummary,
+                lastSummarizedIndex = 0
+            )
+            
+            // 3. Generate Engagement (Riddle, Question, or Joke)
+            val engagementMsg = chatAssistant.generateEngagement(finalSummary, name)
+            
+            // 4. Add to history (start of new session)
+            val newHistory = listOf("Road Buddy: $engagementMsg")
+            _uiState.value = _uiState.value.copy(chatHistory = newHistory)
+            
+            // 5. Speak and Listen
+            voiceManager.speak(engagementMsg, onDone = {
+                startListening()
+            })
         }
     }
 
