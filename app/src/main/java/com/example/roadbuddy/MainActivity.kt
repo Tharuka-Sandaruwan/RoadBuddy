@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -20,6 +21,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -30,11 +32,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,9 +64,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -74,6 +83,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
+        // Keep screen on while app is running
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        
         setContent {
             RoadBuddyTheme {
                 Surface(
@@ -83,6 +96,43 @@ class MainActivity : ComponentActivity() {
                     RoadBuddyApp(viewModel)
                 }
             }
+        }
+        
+        // Enable immersive fullscreen mode after setContent
+        enableImmersiveMode()
+    }
+    
+    override fun onResume() {
+        super.onResume()
+        enableImmersiveMode()
+    }
+    
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            enableImmersiveMode()
+        }
+    }
+    
+    private fun enableImmersiveMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.decorView.post {
+                window.insetsController?.let {
+                    it.hide(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
+                    it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+            )
         }
     }
 }
@@ -283,43 +333,49 @@ fun MainScreen(viewModel: MainViewModel) {
                     .background(Color.Black.copy(alpha = 0.3f))
             )
 
-            // Layer 2: HUD
+            // Top Right: Status
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.TopEnd)
                     .padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                horizontalAlignment = Alignment.End
             ) {
-                // Top Right: Status
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.TopEnd
+                StatusBadge(driverState = uiState.driverState)
+                androidx.compose.material3.Button(
+                    onClick = { viewModel.getDrowsinessDetector().startCalibration() },
+                    modifier = Modifier.padding(top = 8.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.End) {
-                        StatusBadge(driverState = uiState.driverState)
-                        androidx.compose.material3.Button(
-                            onClick = { viewModel.getDrowsinessDetector().startCalibration() },
-                            modifier = Modifier.padding(top = 8.dp)
-                        ) {
-                            Text("Recalibrate")
-                        }
-                        androidx.compose.material3.Button(
-                            onClick = { showNameDialog = true },
-                            modifier = Modifier.padding(top = 8.dp)
-                        ) {
-                            Text("Change Name")
-                        }
-                    }
+                    Text("Recalibrate")
                 }
+                androidx.compose.material3.Button(
+                    onClick = { showNameDialog = true },
+                    modifier = Modifier.padding(top = 8.dp)
+                ) {
+                    Text("Change Name")
+                }
+            }
 
-                // Bottom Center: Chat
+            // Bottom Center: Chat
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 80.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 ChatOverlay(
                     chatHistory = uiState.chatHistory,
                     partialSpeech = uiState.partialSpeech,
                     isListening = uiState.isListening
                 )
+                
+                // Listening Indicator
+                if (uiState.isListening) {
+                    ListeningIndicator(
+                        partialSpeech = uiState.partialSpeech
+                    )
+                }
             }
-
+            
             // Mic Button
             FloatingActionButton(
                 onClick = { viewModel.startListening() },
@@ -486,7 +542,7 @@ fun ChatOverlay(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 80.dp), // Space for FAB
+            .padding(bottom = 16.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -494,12 +550,14 @@ fun ChatOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 reverseLayout = true
             ) {
+                // Show partial speech if listening
                 if (isListening && partialSpeech.isNotEmpty()) {
                     item {
                         Text(
-                            text = "Listening: $partialSpeech...",
+                            text = "\"$partialSpeech...\"",
                             color = Color.Cyan,
-                            style = MaterialTheme.typography.bodyLarge
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontStyle = FontStyle.Italic
                         )
                     }
                 }
@@ -513,6 +571,72 @@ fun ChatOverlay(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun ListeningIndicator(
+    partialSpeech: String
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "listening")
+    
+    // Pulsing animation for the mic icon
+    val scale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseScale"
+    )
+    
+    // Animated dots for "Listening..."
+    val dotCount by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "dots"
+    )
+    
+    val dotsText = ".".repeat(dotCount.toInt().coerceIn(0, 3))
+    
+    Card(
+        modifier = Modifier
+            .padding(bottom = 80.dp) // Space for FAB
+            .wrapContentSize(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E88E5).copy(alpha = 0.9f)),
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Mic,
+                contentDescription = "Listening",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(24.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+            )
+            
+            Spacer(modifier = Modifier.width(8.dp))
+            
+            Text(
+                text = if (partialSpeech.isEmpty()) "Listening$dotsText" else "Listening$dotsText",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

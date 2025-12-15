@@ -114,9 +114,20 @@ class ChatAssistant(val context: Context) {
     }
     
     fun close() {
-        // LlmInference doesn't seem to have a close method in some versions, 
-        // but if it does, we should call it. 
-        // Checking documentation... usually it's good practice to null it out.
-        llmInference = null
+        Log.d(TAG, "Closing ChatAssistant and releasing LLM resources...")
+        try {
+            llmInference?.close()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error closing LlmInference", e)
+        } catch (e: Error) {
+            Log.e(TAG, "Native error closing LlmInference", e)
+        } finally {
+            llmInference = null
+            _isReady.set(false)
+            _isBusy.set(false)
+            Log.d(TAG, "ChatAssistant closed")
+        }
     }
 }
+
+

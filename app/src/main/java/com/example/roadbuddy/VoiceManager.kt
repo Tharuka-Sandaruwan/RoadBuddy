@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -27,6 +28,7 @@ class VoiceManager(private val context: Context) : RecognitionListener, TextToSp
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
+    private var toneGenerator: ToneGenerator? = null
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private val _speechResult = MutableStateFlow("")
@@ -43,12 +45,21 @@ class VoiceManager(private val context: Context) : RecognitionListener, TextToSp
 
     companion object {
         private const val TAG = "VoiceManager"
-        private const val SILENCE_TIMEOUT = 5000L
+        private const val SILENCE_TIMEOUT = 6000L // Increased for driving environment
+        private const val MAX_RETRY_ATTEMPTS = 2
     }
+    
+    private var retryCount = 0
 
     init {
         initializeSpeechRecognizer()
         textToSpeech = TextToSpeech(context, this)
+        // Initialize tone generator for listening notification sound
+        try {
+            toneGenerator = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to create ToneGenerator", e)
+        }
     }
 
     private fun initializeSpeechRecognizer() {
@@ -65,26 +76,53 @@ class VoiceManager(private val context: Context) : RecognitionListener, TextToSp
     }
 
     fun startListening() {
+        // Clear previous speech result before starting new listening session
+        _speechResult.value = ""
+        
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toString())
+            // Improve recognition in noisy environment
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3) // Get multiple results for better accuracy
         }
         
         // Run on main thread
         scope.launch(Dispatchers.Main) {
             try {
+                // Play notification sound to indicate listening has started
+                playListeningSound()
+                
+                // Small delay to ensure audio system is ready after the tone
+                delay(300)
                 speechRecognizer?.startListening(intent)
                 _isListening.value = true
+                retryCount = 0
                 startSilenceTimer()
+                Log.d(TAG, "Started listening")
             } catch (e: Exception) {
                 Log.e(TAG, "Error starting listening", e)
+                _isListening.value = false
             }
+        }
+    }
+    
+    private fun playListeningSound() {
+        try {
+            // Play a short, pleasant tone to indicate listening
+            toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to play listening sound", e)
         }
     }
 
     fun stopListening() {
         scope.launch(Dispatchers.Main) {
+            Log.d(TAG, "Stopping listening")
             speechRecognizer?.stopListening()
             _isListening.value = false
             silenceJob?.cancel()
@@ -108,20 +146,57 @@ class VoiceManager(private val context: Context) : RecognitionListener, TextToSp
     override fun onRmsChanged(rmsdB: Float) {}
     override fun onBufferReceived(buffer: ByteArray?) {}
     override fun onEndOfSpeech() {
+        Log.d(TAG, "End of speech detected")
         _isListening.value = false
     }
+    
     override fun onError(error: Int) {
-        Log.e(TAG, "Speech error: $error")
+        val errorMessage = when (error) {
+            SpeechRecognizer.ERROR_AUDIO -> "Audio recording error"
+            SpeechRecognizer.ERROR_CLIENT -> "Client side error"
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Insufficient permissions"
+            SpeechRecognizer.ERROR_NETWORK -> "Network error"
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network timeout"
+            SpeechRecognizer.ERROR_NO_MATCH -> "No speech match"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Recognizer busy"
+            SpeechRecognizer.ERROR_SERVER -> "Server error"
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech input"
+            else -> "Unknown error: $error"
+        }
+        Log.e(TAG, "Speech error: $errorMessage")
         _isListening.value = false
+        silenceJob?.cancel()
+        
+        // Auto-retry for recoverable errors (no match, timeout, busy)
+        val isRecoverableError = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                                 error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                                 error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+        
+        if (isRecoverableError && retryCount < MAX_RETRY_ATTEMPTS) {
+            retryCount++
+            Log.d(TAG, "Retrying listening... attempt $retryCount")
+            scope.launch {
+                delay(500)
+                startListening()
+            }
+        }
     }
 
     override fun onResults(results: Bundle?) {
+        silenceJob?.cancel()
         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
         if (!matches.isNullOrEmpty()) {
             val text = matches[0]
+            Log.d(TAG, "Final result: $text")
             _speechResult.value = text
             onFinalResult?.invoke(text)
+            // Clear after a short delay so UI can show final result briefly
+            scope.launch {
+                delay(500)
+                _speechResult.value = ""
+            }
         }
+        _isListening.value = false
     }
 
     override fun onPartialResults(partialResults: Bundle?) {
@@ -243,7 +318,13 @@ class VoiceManager(private val context: Context) : RecognitionListener, TextToSp
     }
     
     fun shutdown() {
+        silenceJob?.cancel()
         speechRecognizer?.destroy()
+        speechRecognizer = null
         textToSpeech?.shutdown()
+        textToSpeech = null
+        toneGenerator?.release()
+        toneGenerator = null
+        Log.d(TAG, "VoiceManager shutdown complete")
     }
 }
