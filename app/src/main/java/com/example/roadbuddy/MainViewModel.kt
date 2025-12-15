@@ -115,24 +115,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun processLLMRequest(input: String, isSystemPrompt: Boolean) {
         llmJob = viewModelScope.launch(Dispatchers.IO) {
             val name = _uiState.value.driverName.ifEmpty { "Driver" }
-            // If it's a system prompt (drowsiness trigger), we send it directly. 
-            // If it's user input, we send it as user input.
-            // ChatAssistant might need adjustment if it doesn't handle system instructions well in generateResponse, 
-            // but assuming it takes "prompt" and "userName".
+            val currentHistory = _uiState.value.chatHistory
             
-            val response = chatAssistant.generateResponse(input, name)
+            // If it's a system prompt (drowsiness trigger), it's not in the history yet.
+            // We add it temporarily for the LLM context so it knows what to do.
+            val effectiveHistory = if (isSystemPrompt) {
+                currentHistory + "User: [SYSTEM_TRIGGER] $input"
+            } else {
+                currentHistory
+            }
+            
+            val chatResponse = chatAssistant.generateResponse(effectiveHistory, name)
+            val responseText = chatResponse.message
             
             // Check if we went to sleep while thinking
             if (_uiState.value.driverState == DriverState.SLEEPING) return@launch
 
             val updatedHistory = _uiState.value.chatHistory.toMutableList()
-            updatedHistory.add("Road Buddy: $response")
+            updatedHistory.add("Road Buddy: $responseText")
             _uiState.value = _uiState.value.copy(chatHistory = updatedHistory)
             
-            if (!response.startsWith("Error:")) {
+            if (!responseText.startsWith("Error:")) {
                 // Continuous conversation: Listen after speaking
-                voiceManager.speak(response, onDone = {
-                    startListening()
+                voiceManager.speak(responseText, onDone = {
+                    if (!chatResponse.shouldEndConversation) {
+                        startListening()
+                    }
                 })
             } else {
                 voiceManager.speak("I'm having trouble accessing my brain.")

@@ -8,6 +8,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class ChatResponse(val message: String, val shouldEndConversation: Boolean)
+
 class ChatAssistant(val context: Context) {
 
     private var llmInference: LlmInference? = null
@@ -18,8 +20,8 @@ class ChatAssistant(val context: Context) {
     companion object {
         private const val TAG = "ChatAssistant"
         private const val MODEL_PATH = "/data/local/tmp/gemma3-1b-it-int4.litertlm"
-        private const val MAX_TOKENS = 1024
-        private const val TEMPERATURE = 0.5f
+        private const val MAX_TOKENS = 1024 // Increased to accommodate system prompt + output. Controls total context size.
+        private const val TEMPERATURE = 0.7f // Increased slightly for more variety
         private const val TOP_K = 40
     }
 
@@ -54,9 +56,9 @@ class ChatAssistant(val context: Context) {
         }
     }
 
-    suspend fun generateResponse(userMessage: String, driverName: String): String = withContext(Dispatchers.IO) {
+    suspend fun generateResponse(chatHistory: List<String>, driverName: String): ChatResponse = withContext(Dispatchers.IO) {
         if (_isBusy.getAndSet(true)) {
-            return@withContext "I'm thinking, please wait."
+            return@withContext ChatResponse("One moment.", false)
         }
 
         try {
@@ -64,39 +66,31 @@ class ChatAssistant(val context: Context) {
                 Log.d(TAG, "LLM Inference is null, attempting to initialize...")
                 initializeLlm()
                 if (llmInference == null) {
-                    val modelFile = File(MODEL_PATH)
-                    val errorMsg = if (modelFile.exists()) {
-                        "Error: AI Brain initialization failed. Model file exists (${modelFile.length()} bytes) but could not be loaded. Check logcat for 'MediaPipeException'."
-                    } else {
-                        "Error: AI Brain not found. File does not exist at $MODEL_PATH."
-                    }
-                    return@withContext errorMsg
+                    return@withContext ChatResponse("Error: AI Brain not ready.", false)
                 }
             }
 
-            // Custom Instruction Set for Gemma 3
-            val systemPrompt = """
-                <start_of_turn>user
-                You are Road Buddy, an advanced AI driving assistant. You are speaking to $driverName.
-                
-                Instructions:
-                1. Keep answers extremely short (max 2 sentences).
-                2. Do not use markdown, emojis, or special characters (output is for Text-to-Speech).
-                3. Prioritize driving safety above all else.
-                4. If asked about navigation, simulate checking GPS and give a realistic brief response.
-                5. Be conversational but efficient.
-                
-                User Message: $userMessage<end_of_turn>
-                <start_of_turn>model
-            """.trimIndent()
+            // Use PromptUtils to generate the system prompt with history
+            val systemPrompt = PromptUtils.getSystemPrompt(driverName, chatHistory)
 
-            // Note: The generateResponse method might be blocking, so we run it in Dispatchers.IO
-            val response = llmInference?.generateResponse(systemPrompt) ?: "I couldn't think of a response."
-            return@withContext response
+            var rawResponse = llmInference?.generateResponse(systemPrompt) ?: "I'm here."
+            
+            var shouldEnd = false
+            if (rawResponse.contains("[END_CHAT]")) {
+                shouldEnd = true
+                rawResponse = rawResponse.replace("[END_CHAT]", "")
+            }
+            
+            // Post-processing to remove emojis and markdown
+            // Remove characters that are not letters, numbers, punctuation, or whitespace
+            var response = rawResponse.replace(Regex("[^\\p{L}\\p{N}\\p{P}\\s]"), "")
+            response = response.replace("*", "").trim()
+            
+            return@withContext ChatResponse(response, shouldEnd)
 
         } catch (e: Exception) {
             Log.e(TAG, "Error generating response", e)
-            return@withContext "Sorry, I had a brain freeze."
+            return@withContext ChatResponse("Sorry, I had a brain freeze.", false)
         } finally {
             _isBusy.set(false)
         }

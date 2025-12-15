@@ -137,7 +137,36 @@ class VoiceManager(private val context: Context) : RecognitionListener, TextToSp
     // TTS
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            textToSpeech?.language = Locale.US
+            val result = textToSpeech?.setLanguage(Locale.US)
+            
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                Log.e(TAG, "TTS Language not supported")
+            } else {
+                // Attempt to find a "caring feminine" voice
+                val voices = textToSpeech?.voices
+                if (voices != null) {
+                    // Look for a high quality female voice
+                    val targetVoice = voices.find { voice ->
+                        val name = voice.name.lowercase()
+                        val locale = voice.locale
+                        locale == Locale.US && 
+                        (name.contains("female") || name.contains("woman") || name.contains("en-us-x-iol")) &&
+                        !name.contains("male")
+                    }
+                    
+                    if (targetVoice != null) {
+                        Log.d(TAG, "Setting voice to: ${targetVoice.name}")
+                        textToSpeech?.voice = targetVoice
+                    } else {
+                        Log.d(TAG, "No specific female voice found, using default.")
+                    }
+                }
+                
+                // Adjust pitch and rate for a more natural, "caring" tone
+                textToSpeech?.setPitch(1.1f) // Slightly higher pitch
+                textToSpeech?.setSpeechRate(0.95f) // Slightly slower for clarity and calmness
+            }
+
             textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
