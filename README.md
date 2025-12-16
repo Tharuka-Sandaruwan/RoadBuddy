@@ -1,7 +1,15 @@
 # Road Buddy (Offline AI Driver Assistant)
 
 ## Overview
-Road Buddy is an offline AI driver assistant designed for the Google Pixel 8 (Tensor G3). It uses MediaPipe for face landmark detection (drowsiness monitoring) and on-device LLM (Gemma 2B) for conversational assistance.
+Road Buddy is an offline AI driver assistant designed for the Google Pixel 8 (Tensor G3). It uses MediaPipe for face landmark detection (drowsiness monitoring) and on-device LLM (Gemma 3 1B) for conversational assistance.
+
+## Key Features
+*   **Drowsiness Detection**: Real-time monitoring of driver fatigue using face landmarks (blinks, yawns).
+*   **Offline Conversational AI**: Powered by Gemma 3 1B for low-latency, private interactions.
+*   **Smart Context Management**: 
+    *   **Background Summarization**: Automatically summarizes conversations during pauses to maintain context without exceeding token limits.
+    *   **Proactive Engagement**: When the conversation history fills up, the assistant summarizes the chat, resets the memory, and proactively starts a new topic (Riddle, Joke, or Personal Question) to keep the driver alert.
+*   **Voice Interaction**: Hands-free operation with Speech-to-Text and Text-to-Speech.
 
 ## Setup Instructions
 
@@ -36,9 +44,9 @@ On the first launch, grant the following permissions:
 
 ## Architecture
 *   **Module A (Eyes)**: `DrowsinessDetector.kt` - Uses MediaPipe Face Landmarker to detect blinks and yawns.
-*   **Module B (Brain)**: `ChatAssistant.kt` - Uses MediaPipe LLM Inference API with Gemma 3 1B.
+*   **Module B (Brain)**: `ChatAssistant.kt` - Uses MediaPipe LLM Inference API with Gemma 3 1B. Handles response generation and conversation summarization.
 *   **Module C (Ears & Voice)**: `VoiceManager.kt` - Handles Speech-to-Text and Text-to-Speech.
-*   **Traffic Cop**: `MainViewModel.kt` - Orchestrates the modules and handles emergency overrides.
+*   **Traffic Cop**: `MainViewModel.kt` - Orchestrates modules, manages application state, and implements the "Reset and Engage" strategy for continuous conversation.
 *   **UI**: Jetpack Compose with CameraX preview and HUD.
 
 ## Requirements
